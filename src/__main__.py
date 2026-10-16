@@ -1,7 +1,8 @@
 import argparse
-from llm_sdk import Small_LLM_Model
+import json
+from pathlib import Path
+from pydantic import ValidationError
 from .llm import LLM
-from .model import FunctionCall
 
 def argument_parser() ->argparse.Namespace:
     parser = argparse.ArgumentParser()
@@ -10,14 +11,21 @@ def argument_parser() ->argparse.Namespace:
     parser.add_argument("--input",
                         default="data/input/function_calling_tests.json")
     parser.add_argument("--output",
-                        default="data/output/function_calls.json")
+                        default="data/output/function_calling_results.json")
     return parser.parse_args()
 
 
 if __name__ == "__main__":
     try:
         args = argument_parser()
+        dir = Path("data/output").mkdir(parents=True, exist_ok=True)
         llm = LLM(args)
         llm.prompt()
+    except FileNotFoundError as e:
+        print("FileNotFoundError:", e)
+    except json.JSONDecodeError as e:
+        print("JSONDecodeError caught:", e)
+    except ValidationError as e:
+        print("Caught ValidationError caught:", e)
     except Exception as e:
-        print(e)
+        print("Unexpected error occured:", e)
