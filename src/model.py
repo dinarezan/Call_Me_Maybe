@@ -1,5 +1,5 @@
-import json
 from pydantic import BaseModel
+from typing import Any
 
 class FunctionCall(BaseModel):
     prompt: str
@@ -8,10 +8,10 @@ class FunctionCall(BaseModel):
 class FunctionDefinition(BaseModel):
     name: str
     description: str
-    parameters: dict
-    returns: dict
+    parameters: dict[str, Any]
+    returns: dict[str, Any]
 
 class FunctionCallResult(BaseModel):
     prompt: str
     name: str
-    parameters: dict
+    parameters: dict[str, Any]

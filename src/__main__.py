@@ -18,9 +18,9 @@ def argument_parser() ->argparse.Namespace:
 if __name__ == "__main__":
     try:
         args = argument_parser()
-        dir = Path("data/output").mkdir(parents=True, exist_ok=True)
+        Path(args.output).parent.mkdir(parents=True, exist_ok=True)
         llm = LLM(args)
-        llm.prompt()
+        llm.json_output()
     except FileNotFoundError as e:
         print("FileNotFoundError:", e)
     except json.JSONDecodeError as e:

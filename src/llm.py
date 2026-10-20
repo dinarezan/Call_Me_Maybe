@@ -1,64 +1,64 @@
 from llm_sdk import Small_LLM_Model
 import json
+from typing import Any
 from .model import FunctionDefinition, FunctionCall, FunctionCallResult
 from argparse import Namespace
-import numpy as np
+from .decoder import Decoder
 
+def build_header(defs: list[FunctionDefinition]) -> str:
+    functions = "Available functions:\n"
+    for d in defs:
+        d = d.model_dump()
+        params: dict[str, dict[str, str]] = d.get('parameters')
+        p_str = ", ".join(f"{key}: <type: {type.get('type')}>"
+                          for key, type in params.items())
+        d_str = (f"Name: {d.get('name')}\n"
+                         f"Description: {d.get('description')}\n"
+                         f"Parameters:({p_str})\n")
+        functions += d_str
+    functions += ("Copy values exactly from the request. For regex parameters use "
+              "simple patterns, e.g. [0-9]+ for numbers, [aeiouAEIOU] for vowels.\n"
+              "Request: What is the sum of 2 and 3.7?\n"
+              "Function: fn_add_numbers\n"
+              "a: 2\n"
+              "b: 3.7\n")
+    return functions
 
 class LLM():
-    def __init__(self, args: Namespace):
+    def __init__(self, args: Namespace) -> None:
         self.llm = Small_LLM_Model()
         self.args = args
+        self.decoder = Decoder(self.llm)
 
-    def choose_name(self, ctx: list[int], names: list[str]) -> str:
-        """Pick one of `names` token by token, masking all other tokens."""
-        def pick(logits: list[float], allowed: list[int]) -> int:
-            if not allowed:
-                raise ValueError("No allowed tokens to choose from")
-            idx = np.array(allowed, dtype=np.int64)
-            arr = np.asarray(logits, dtype=np.float64)
-            scores = np.full(arr.shape, -np.inf)
-            scores[idx] = arr[idx]
-            return int(scores.argmax())
+    def solve(self, header: str, request: FunctionCall,
+              defs: list[FunctionDefinition]) -> FunctionCallResult:
+        r = request.model_dump()
+        prompt = header + f"Request: {r.get('prompt')}\nFunction: "
+        ids = self.llm.encode(prompt).tolist()[0]
+        name = self.decoder.choose(ids, [d.name for d in defs])
+        prompt += f"{name}\n"
+        fdef: FunctionDefinition = next(d for d in defs if d.name == name)
+        params: dict[str, Any] = {}
+        for pname, spec in fdef.parameters.items():
+            prompt += f"{pname}: "
+            ids = self.llm.encode(prompt).tolist()[0]
+            value = self.decoder.get_value(ids, spec.get("type", ""))
+            params[pname] = value
+            shown = str(value) if isinstance(value, bool) else value
+            prompt += f"{shown}\n"
+        return FunctionCallResult(prompt=r.get('prompt'), name=name, parameters=params)
 
-        seqs = {n: self.llm.encode(" " + n).tolist()[0] for n in names}
-        out: list[int] = []
-        while True:
-            alive = [n for n, s in seqs.items() if s[:len(out)] == out]
-            if len(alive) == 1 and len(seqs[alive[0]]) == len(out):
-                return alive[0]
-            allowed = list({seqs[n][len(out)] for n in alive
-                            if len(seqs[n]) > len(out)})
-            out.append(pick(self.llm.get_logits_from_input_ids(ctx + out),
-                            allowed))
-
-    def prompt(self):
+    def json_output(self) -> None:
+        results = []
         with open(self.args.functions_definition, 'r') as f:
-            functions_def = json.load(f)
-        
-        f_names: list[str] = []
-        for f_def in functions_def:
-            FunctionDefinition(**f_def)
-            f_names.append(f_def['name'])
-
-        functions_prompt = (
-            "For each request, answer with the name of the function to call.\n\n"
-            "Request: What is the sum of 2 and 3?\n"
-            "Function: fn_add_numbers\n\n"
-        )
-
+            defs = [FunctionDefinition(**d) for d in json.load(f)]
         with open(self.args.input, 'r') as f:
-            user_prompts = json.load(f)
-        results: list[dict] = []
-        for prompt in user_prompts:
-            func_call = FunctionCall(**prompt)
-            user_query = func_call.prompt
-            full_prompt = f"{functions_prompt}Request: {user_query}\nFunction:"
-            ids: list[int] = self.llm.encode(full_prompt).tolist()[0]
-            name: str = self.choose_name(ids, f_names)
-            params = {}
-            res = FunctionCallResult(prompt=prompt['prompt'], name=name, parameters=params)
-            results.append(res.model_dump())
+            requests = [FunctionCall(**r) for r in json.load(f)]
+
+        header = build_header(defs)
+        for r in requests:
+            result = self.solve(header, r, defs)
+            results.append(result.model_dump())
+        print(header)
         with open(self.args.output, 'w') as f:
-            json.dump(results, f, indent=2)
-            
+            json.dump(results, f, indent=4)
