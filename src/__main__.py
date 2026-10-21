@@ -26,6 +26,8 @@ if __name__ == "__main__":
     except json.JSONDecodeError as e:
         print("JSONDecodeError caught:", e)
     except ValidationError as e:
-        print("Caught ValidationError caught:", e)
+        print("ValidationError caught:", e)
+    except TypeError as e:
+        print("TypeError caught:", e)
     except Exception as e:
         print("Unexpected error occured:", e)

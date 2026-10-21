@@ -1,30 +1,117 @@
 import numpy as np
+import json
 from typing import Any
 from llm_sdk import Small_LLM_Model
-class Decoder():
+import re
+
+
+class Prefix:
+    def __init__(self): 
+        self.INT_PREFIX = re.compile(r' ?-?[0-9]*')
+        self.INT_DONE = re.compile(r' ?-?[0-9]+')
+        self.NUMBER_PREFIX = re.compile(r' ?-?[0-9]*(\.[0-9]*)?')
+        self.NUMBER_DONE = re.compile(r' ?-?[0-9]+(\.[0-9]+)?')
+        self.NEWLINE = re.compile(r'\n+')
+        self.NUMBER_TOKEN = re.compile(r' ?[-0-9.]+')
+        self.STRING = re.compile(r'^\S+.\S+$')
+
+class Node:
+    def __init__(self) -> None:
+        """Defines a node for use in a trie."""
+        self.children = {}
+        self.is_end = False
+
+class Trie:
+    def __init__(self) -> None:
+        self.root = Node()
+
+    def add(self, data: list[int]) -> None:
+        current_node = self.root
+        for token in data:
+            if token not in current_node.children.keys():
+                current_node.children[token] = Node()
+            current_node = current_node.children[token]
+        current_node.is_end = True
+
+    def get_children(self, prefix: list[int]) -> list[int]:
+        current_node = self.root
+        for token in prefix:
+            if token in current_node.children.keys():
+                current_node = current_node.children[token]
+        return list(current_node.children.keys())
+
+
+def masked_argmax(logits: np.ndarray, allowed: np.ndarray) -> int:
+    scores = np.full(logits.shape[0], -np.inf)
+    scores[allowed] = logits[allowed]
+    return int(scores.argmax())
+
+
+class Decoder:
     def __init__(self, llm: Small_LLM_Model) -> None:
         self.llm = llm
+        self.vocab: dict[int, str] = self._get_vocabulary()
+        self.prefix = Prefix()
+        items = self.vocab.items()
+        newline = [t for t,s in items if self.prefix.NEWLINE.fullmatch(s)]
+        string = [t for t, s in items if '\n' not in s]
+        self.number_ids: list[int] = [t for t, s in items
+                                      if self.prefix.NUMBER_TOKEN.fullmatch(s)]
+        self.newline_arr = np.array(newline, dtype=np.int64)
+        self.string_arr = np.array(string, dtype=np.int64)
+        self.string_nl_arr = np.array(string + newline, dtype=np.int64)
+        self.newline_set = set(newline)
 
-    def choose(self, ids: list[int], names: list[str]) -> str:
+    def _get_vocabulary(self) -> dict[int, str]:
+        vocab_path = self.llm.get_path_to_vocab_file()
+        my_vocabulary = {}
+        with open(vocab_path, 'r') as f:
+            vocab: dict[str, int] = json.load(f)
+        for tid in vocab.values():
+            text = self.llm.decode(tid)
+            if text and "\ufffd" not in text:
+                my_vocabulary[tid] = text
+        return my_vocabulary
+
+    def _logits(self, ids: list[int]) -> np.ndarray:
+        logits = self.llm.get_logits_from_input_ids(ids)
+        return np.asarray(logits, dtype=np.float64)
+
+    def choose(self, ids: list[int], options: list[str]) -> str:
         """Pick one of `names` token by token, masking all other tokens."""
-        def pick(logits: list[float], allowed: list[int]) -> int:
-            if not allowed:
-                raise ValueError("No allowed tokens to choose from")
-            idx = np.array(allowed, dtype=np.int64)
-            arr = np.asarray(logits, dtype=np.float64)
-            scores = np.full(arr.shape, -np.inf)
-            scores[idx] = arr[idx]
-            return int(scores.argmax())
-
-        seqs = {n: self.llm.encode(" " + n).tolist()[0] for n in names}
+        if not options:
+            raise Exception("No available options to choose from.")
         out: list[int] = []
+        allowed = [self.llm.encode(o).tolist()[0] for o in options]
+        trie = Trie()
+        for a in allowed: trie.add(a)
         while True:
-            alive = [n for n, s in seqs.items() if s[:len(out)] == out]
-            if len(alive) == 1 and len(seqs[alive[0]]) == len(out):
-                return alive[0]
-            allowed = list({seqs[n][len(out)] for n in alive
-                            if len(seqs[n]) > len(out)})
-            out.append(pick(self.llm.get_logits_from_input_ids(ids + out),
-                            allowed))
+            candidates = trie.get_children(out)
+            if not candidates:
+                break
+            logits = self._logits(ids + out)
+            candidates = np.asarray(candidates, dtype=np.int64)
+            out.append(masked_argmax(logits, candidates))
+        return self.llm.decode(out)
+
     def get_value(self, ids: list[int], type: str) -> Any:
-        return "not yet generated"
+        if type == "boolean":
+            return self.choose(ids, ["true", "false"]) == "true"
+        if type not in ("number", "string", "integer"):
+            raise TypeError(f"Unsupported parameter type {type}")
+        out: list[int] = []
+        result: str = ""
+        while True:
+            logits = self._logits(ids + out)
+            allowed = self._allowed(type, result)
+            tid = masked_argmax(logits, allowed)
+            if tid in self.newline_set:
+                break
+            out.append(tid)
+            result += self.vocab[tid]
+        if type == "string":
+            return result[1:] if result.startswith(" ") else result
+        try:
+            return float(result) if type == "number" else int(result)
+        except ValueError as e:
+            raise ValueError(f"Could not build a {type} from {result}") from e
