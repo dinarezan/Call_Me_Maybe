@@ -12,7 +12,6 @@ class Prefix:
         self.NUMBER_PREFIX = re.compile(r' ?-?[0-9]*(\.[0-9]*)?')
         self.NUMBER_DONE = re.compile(r' ?-?[0-9]+(\.[0-9]+)?')
         self.NEWLINE = re.compile(r'\n+')
-        self.STRING = re.compile(r'^\S+.\S+$')
         self.NUMBER_TOKEN = re.compile(r' ?[-0-9.]+')
 
 class Node:
@@ -42,6 +41,8 @@ class Trie:
 
 
 def masked_argmax(logits: np.ndarray, allowed: np.ndarray) -> int:
+    if allowed.size == 0:
+        raise ValueError("masked_argmax has no allowed tokens to choose from")
     scores = np.full(logits.shape[0], -np.inf)
     scores[allowed] = logits[allowed]
     return int(scores.argmax())
@@ -53,14 +54,15 @@ class Decoder:
         self.vocab: dict[int, str] = self._get_vocabulary()
         self.prefix = Prefix()
         items = self.vocab.items()
-        newline = [t for t,s in items if self.prefix.NEWLINE.fullmatch(s)]
-        string = [t for t, s in items if self.prefix.STRING.fullmatch(s)]
+        # newline = [t for t,s in items if self.prefix.NEWLINE.fullmatch(s)]
+        stop = [t for t, s in items if "\n" in s]
+        string = [t for t, s in items if "\n" not in s and "\r" not in s]
         self.number_ids: list[int] = [t for t, s in items
                                       if self.prefix.NUMBER_TOKEN.fullmatch(s)]
-        self.newline_arr = np.array(newline, dtype=np.int64)
+        self.newline_arr = np.array(stop, dtype=np.int64)
         self.string_arr = np.array(string, dtype=np.int64)
-        self.string_nl_arr = np.array(string + newline, dtype=np.int64)
-        self.newline_set = set(newline)
+        self.string_nl_arr = np.array(string + stop, dtype=np.int64)
+        self.newline_set = set(stop)
 
     def _get_vocabulary(self) -> dict[int, str]:
         vocab_path = self.llm.get_path_to_vocab_file()
@@ -90,6 +92,8 @@ class Decoder:
         arr = np.array(ids, dtype=np.int64)
         if done.fullmatch(result):
             return np.concatenate([arr, self.newline_arr])
+        else:
+            return arr
 
     def choose(self, ids: list[int], options: list[str]) -> str:
         """Pick one of `names` token by token, masking all other tokens."""
@@ -119,7 +123,11 @@ class Decoder:
             logits = self._logits(ids + out)
             allowed = self._allowed(type, result)
             tid = masked_argmax(logits, allowed)
+            # best = int(np.argmax(logits))
+            # print(repr(self.vocab.get(best)), best in allowed)
+            # print(self.vocab[tid])
             if tid in self.newline_set:
+                result += self.vocab[tid].split('\n')[0]
                 break
             out.append(tid)
             result += self.vocab[tid]
