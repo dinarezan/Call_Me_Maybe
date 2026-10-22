@@ -12,8 +12,8 @@ class Prefix:
         self.NUMBER_PREFIX = re.compile(r' ?-?[0-9]*(\.[0-9]*)?')
         self.NUMBER_DONE = re.compile(r' ?-?[0-9]+(\.[0-9]+)?')
         self.NEWLINE = re.compile(r'\n+')
-        self.NUMBER_TOKEN = re.compile(r' ?[-0-9.]+')
         self.STRING = re.compile(r'^\S+.\S+$')
+        self.NUMBER_TOKEN = re.compile(r' ?[-0-9.]+')
 
 class Node:
     def __init__(self) -> None:
@@ -54,7 +54,7 @@ class Decoder:
         self.prefix = Prefix()
         items = self.vocab.items()
         newline = [t for t,s in items if self.prefix.NEWLINE.fullmatch(s)]
-        string = [t for t, s in items if '\n' not in s]
+        string = [t for t, s in items if self.prefix.STRING.fullmatch(s)]
         self.number_ids: list[int] = [t for t, s in items
                                       if self.prefix.NUMBER_TOKEN.fullmatch(s)]
         self.newline_arr = np.array(newline, dtype=np.int64)
@@ -76,6 +76,20 @@ class Decoder:
     def _logits(self, ids: list[int]) -> np.ndarray:
         logits = self.llm.get_logits_from_input_ids(ids)
         return np.asarray(logits, dtype=np.float64)
+
+    def _allowed(self, type: str, result: str) -> np.ndarray:
+        if type == "string":
+            return self.string_nl_arr if result.strip() else self.string_arr
+        prefix, done = ((self.prefix.NUMBER_PREFIX, self.prefix.NUMBER_DONE)
+                        if type == "number"
+                        else (self.prefix.INT_PREFIX, self.prefix.INT_DONE))
+        ids: list[int] = []
+        for t in self.number_ids:
+            if prefix.fullmatch(result + self.vocab[t]):
+                ids.append(t)
+        arr = np.array(ids, dtype=np.int64)
+        if done.fullmatch(result):
+            return np.concatenate([arr, self.newline_arr])
 
     def choose(self, ids: list[int], options: list[str]) -> str:
         """Pick one of `names` token by token, masking all other tokens."""
@@ -110,7 +124,7 @@ class Decoder:
             out.append(tid)
             result += self.vocab[tid]
         if type == "string":
-            return result[1:] if result.startswith(" ") else result
+            return result
         try:
             return float(result) if type == "number" else int(result)
         except ValueError as e:

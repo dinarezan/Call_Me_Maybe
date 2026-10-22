@@ -42,8 +42,7 @@ class LLM():
         for pname, spec in fdef.parameters.items():
             prompt += f"{pname}: "
             ids = self.llm.encode(prompt).tolist()[0]
-            # value = self.decoder.get_value(ids, spec.get("type", ""))
-            value = ""
+            value = self.decoder.get_value(ids, spec.get("type", ""))
             params[pname] = value
             shown = str(value) if isinstance(value, bool) else value
             prompt += f"{shown}\n"
