@@ -4,7 +4,8 @@ from pathlib import Path
 from pydantic import ValidationError
 from .llm import LLM
 
-def argument_parser() ->argparse.Namespace:
+
+def argument_parser() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument("--functions_definition",
                         default="data/input/functions_definition.json")
