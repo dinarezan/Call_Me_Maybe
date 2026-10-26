@@ -2,19 +2,20 @@ import numpy as np
 from numpy.typing import NDArray
 import json
 from re import Pattern, compile
-from pydantic import BaseModel
+from typing import Any
+from pydantic import BaseModel, ConfigDict, Field
 from llm_sdk import Small_LLM_Model
 from .trie import Trie
 
 
 class Prefix(BaseModel):
-    def __init__(self) -> None:
-        self.INT_PREFIX: Pattern[str] = compile(r' ?-?[0-9]*')
-        self.INT_DONE: Pattern[str] = compile(r' ?-?[0-9]+')
-        self.NUMBER_PREFIX: Pattern[str] = compile(r' ?-?[0-9]*(\.[0-9]*)?')
-        self.NUMBER_DONE: Pattern[str] = compile(r' ?-?[0-9]+(\.[0-9]+)?')
-        self.NEWLINE: Pattern[str] = compile(r'\n+')
-        self.NUMBER_TOKEN: Pattern[str] = compile(r' ?[-0-9.]+')
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+    INT_PREFIX: Pattern[str] = compile(r' ?-?[0-9]*')
+    INT_DONE: Pattern[str] = compile(r' ?-?[0-9]+')
+    NUMBER_PREFIX: Pattern[str] = compile(r' ?-?[0-9]*(\.[0-9]*)?')
+    NUMBER_DONE: Pattern[str] = compile(r' ?-?[0-9]+(\.[0-9]+)?')
+    NEWLINE: Pattern[str] = compile(r'\n+')
+    NUMBER_TOKEN: Pattern[str] = compile(r' ?[-0-9.]+')
 
 
 def masked_argmax(logits: NDArray[np.float64],
@@ -27,20 +28,36 @@ def masked_argmax(logits: NDArray[np.float64],
 
 
 class Decoder(BaseModel):
-    def __init__(self, llm: Small_LLM_Model) -> None:
-        self.llm: Small_LLM_Model = llm
-        self.vocab: dict[int, str] = self._get_vocabulary()
-        self.prefix: Prefix = Prefix()
+    """Generates function names and typed values under constraints."""
+
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    llm: Small_LLM_Model
+    prefix: Prefix = Field(default_factory=Prefix)
+    vocab: dict[int, str] = Field(default_factory=dict)
+    number_ids: list[int] = Field(default_factory=list)
+    newline_arr: NDArray[np.int64] = Field(
+        default_factory=lambda: np.array([], dtype=np.int64))
+    string_arr: NDArray[np.int64] = Field(
+        default_factory=lambda: np.array([], dtype=np.int64))
+    string_nl_arr: NDArray[np.int64] = Field(
+        default_factory=lambda: np.array([], dtype=np.int64))
+    stop_set: set[int] = Field(default_factory=set)
+
+    def model_post_init(self, __context: Any) -> None:
+        """Build the vocabulary table and the token masks once."""
+        self.vocab = self._get_vocabulary()
         items = self.vocab.items()
         stop = [t for t, s in items if "\n" in s]
         string = [t for t, s in items if "\n" not in s and "\r" not in s]
-        self.number_ids: list[int] = [t for t, s in items
-                                      if self.prefix.NUMBER_TOKEN.fullmatch(s)]
-        self.newline_arr: NDArray[np.int64] = np.array(stop, dtype=np.int64)
-        self.string_arr: NDArray[np.int64] = np.array(string, dtype=np.int64)
-        self.string_nl_arr: NDArray[np.int64] = np.array(string + stop,
-                                                         dtype=np.int64)
-        self.newline_set: set[int] = set(stop)
+        self.number_ids = [t for t, s in items
+                           if self.prefix.NUMBER_TOKEN.fullmatch(s)]
+        self.newline_arr = np.array(
+            [t for t, s in items if self.prefix.NEWLINE.fullmatch(s)],
+            dtype=np.int64)
+        self.string_arr = np.array(string, dtype=np.int64)
+        self.string_nl_arr = np.array(string + stop, dtype=np.int64)
+        self.stop_set = set(stop)
 
     def _get_vocabulary(self) -> dict[int, str]:
         vocab_path = self.llm.get_path_to_vocab_file()
@@ -102,7 +119,7 @@ class Decoder(BaseModel):
             logits = self._logits(ids + out)
             allowed = self._allowed(type, result)
             tid = masked_argmax(logits, allowed)
-            if tid in self.newline_set:
+            if tid in self.stop_set:
                 result += self.vocab[tid].split('\n')[0]
                 break
             out.append(tid)

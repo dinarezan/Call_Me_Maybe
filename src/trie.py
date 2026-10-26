@@ -1,15 +1,16 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 
 class Node(BaseModel):
-    def __init__(self) -> None:
-        """Defines a node for use in a trie."""
-        self.children: dict[int, Node] = {}
+    """Defines a node for use in a trie."""
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+    children: dict[int, "Node"] = {}
 
 
 class Trie(BaseModel):
-    def __init__(self) -> None:
-        self.root: Node = Node()
+    """Prefix tree for efficient storing and retrieving integer keys."""
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+    root: Node = Node()
 
     def add(self, data: list[int]) -> None:
         current_node = self.root

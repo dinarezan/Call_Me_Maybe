@@ -1,10 +1,14 @@
 from llm_sdk import Small_LLM_Model
 import json
 from typing import Any
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, ValidationError
 from .model import FunctionDefinition, FunctionCall, FunctionCallResult
 from argparse import Namespace
 from .decoder import Decoder
+
+
+class SolveError(Exception):
+    """Raised when one request cannot be turned into a function call."""
 
 
 def build_header(defs: list[FunctionDefinition]) -> str:
@@ -39,10 +43,11 @@ def build_header(defs: list[FunctionDefinition]) -> str:
 
 
 class LLM(BaseModel):
-    def __init__(self, args: Namespace) -> None:
-        self.llm: Small_LLM_Model = Small_LLM_Model()
-        self.args: Namespace = args
-        self.decoder: Decoder = Decoder(self.llm)
+    """Turns natural-language requests into validated function calls."""
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+    llm: Small_LLM_Model
+    args: Namespace
+    decoder: Decoder
 
     def solve(self, header: str, request: FunctionCall,
               defs: list[FunctionDefinition]) -> FunctionCallResult:
@@ -50,22 +55,32 @@ class LLM(BaseModel):
             prompt = header + f"Request: {request.prompt}\nFunction: "
             ids = self.llm.encode(prompt).tolist()[0]
             name = self.decoder.choose(ids, [d.name for d in defs])
-            prompt += f"{name}\n"
+        except ValueError as e:
+            raise SolveError(f"could not choose a function {name}") from e
+        prompt += f"{name}\n"
+        try:
             fdef: FunctionDefinition = next(d for d in defs if d.name == name)
-            params: dict[str, Any] = {}
-            for pname, spec in fdef.parameters.items():
-                prompt += f"{pname}:"
-                ids = self.llm.encode(prompt).tolist()[0]
+        except ValidationError as e:
+            raise SolveError(f"Function definition {name}"
+                             "failed validation") from e
+        params: dict[str, Any] = {}
+        for pname, spec in fdef.parameters.items():
+            prompt += f"{pname}:"
+            ids = self.llm.encode(prompt).tolist()[0]
+            try:
                 value = self.decoder.get_value(ids, spec.get("type", ""))
                 params[pname] = (value.strip() if isinstance(value, str)
                                  else value)
                 shown = (str(value).lower() if isinstance(value, bool)
                          else value)
                 prompt += f"{shown}\n"
+            except (ValueError, TypeError) as e:
+                raise SolveError(f"Parameter {pname}: {e}") from e
+        try:
             return FunctionCallResult(prompt=request.prompt,
                                       name=name, parameters=params)
-        except Exception as e:
-            raise Exception from e
+        except ValidationError as e:
+            raise SolveError(f"Invalid result: {e}") from e
 
     def json_output(self) -> None:
         results = []
@@ -75,7 +90,13 @@ class LLM(BaseModel):
             requests = [FunctionCall(**r) for r in json.load(f)]
         header = build_header(defs)
         for r in requests:
-            result = self.solve(header, r, defs)
-            results.append(result.model_dump())
-        with open(self.args.output, 'w') as f:
-            json.dump(results, f, indent=2)
+            try:
+                result = self.solve(header, r, defs)
+                results.append(result.model_dump())
+            except SolveError as e:
+                print(f"Skipping {r.prompt}: {e}")
+        try:
+            with open(self.args.output, 'w') as f:
+                json.dump(results, f, indent=2)
+        except OSError:
+            print(f"Failed to write into {self.args.output}")

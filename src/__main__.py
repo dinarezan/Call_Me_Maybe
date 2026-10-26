@@ -2,7 +2,9 @@ import argparse
 import json
 from pathlib import Path
 from pydantic import ValidationError
+from llm_sdk import Small_LLM_Model
 from .llm import LLM
+from .decoder import Decoder
 
 
 def argument_parser() -> argparse.Namespace:
@@ -20,7 +22,8 @@ if __name__ == "__main__":
     try:
         args = argument_parser()
         Path(args.output).parent.mkdir(parents=True, exist_ok=True)
-        llm = LLM(args)
+        model = Small_LLM_Model()
+        llm = LLM(llm=model, args=args, decoder=Decoder(llm=model))
         llm.json_output()
     except FileNotFoundError as e:
         print("FileNotFoundError:", e)
