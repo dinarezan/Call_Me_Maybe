@@ -9,7 +9,7 @@ EXCLUDES = --exclude '^$(VENV)/' --exclude '^llm_sdk/'
 install:
 	export TMPDIR=/goinfre/tmp
 	export UV_CACHE_DIR=/goinfre/uv-cache
-	mkdir -p $TMPDIR $UV_CACHE_DIR
+	mkdir -p $(TMPDIR) $(UV_CACHE_DIR)
 	uv sync
 
 run:
