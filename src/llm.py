@@ -25,6 +25,8 @@ def build_header(defs: list[FunctionDefinition]) -> str:
                   "For regex parameters use simple patterns, "
                   "e.g. [0-9]+ for numbers, [aeiouAEIOU] for vowels. "
                   "Copy source string exactly from the request\n"
+                  "If the request doesn't correspond to any of the previously"
+                  " listed function names, name the function unknown."
                   "Here are some examples:\n"
                   "Request: What is the subtraction of -0.9 and 3.7?\n"
                   "Function: fn_add_numbers\n"
@@ -38,7 +40,9 @@ def build_header(defs: list[FunctionDefinition]) -> str:
                   "replacement: *\n\n"
                   "Request: Reverse name Dina\n"
                   "Function: fn_reverse_string\n"
-                  "s: Dina\n\n")
+                  "s: Dina\n\n"
+                  "Request: My aunt grows apples and is 67 years old.\n"
+                  "Function: unknown\n")
     return functions
 
 
@@ -58,11 +62,10 @@ class LLM(BaseModel):
         except ValueError as e:
             raise SolveError(f"could not choose a function {name}") from e
         prompt += f"{name}\n"
-        try:
-            fdef: FunctionDefinition = next(d for d in defs if d.name == name)
-        except ValidationError as e:
-            raise SolveError(f"Function definition {name}"
-                             "failed validation") from e
+        fdef: FunctionDefinition = next((d for d in defs if d.name == name),
+                                        None)
+        if fdef is None:
+            raise SolveError(f"Request doesn't match any function name")
         params: dict[str, Any] = {}
         for pname, spec in fdef.parameters.items():
             prompt += f"{pname}:"
@@ -94,7 +97,7 @@ class LLM(BaseModel):
                 result = self.solve(header, r, defs)
                 results.append(result.model_dump())
             except SolveError as e:
-                print(f"Skipping {r.prompt}: {e}")
+                print(f"Skipping '{r.prompt}': {e}")
         try:
             with open(self.args.output, 'w') as f:
                 json.dump(results, f, indent=2)

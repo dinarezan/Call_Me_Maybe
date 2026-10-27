@@ -33,5 +33,5 @@ if __name__ == "__main__":
         print("ValidationError caught:", e)
     except TypeError as e:
         print("TypeError caught:", e)
-    except Exception as e:
-        print("Unexpected error occured:", e)
+    # except Exception as e:
+    #     print("Unexpected error occured:", e)

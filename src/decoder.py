@@ -95,6 +95,7 @@ class Decoder(BaseModel):
         if not options:
             raise Exception("No available options to choose from.")
         out: list[int] = []
+        options.append("unknown")
         allowed = [self.llm.encode(o).tolist()[0] for o in options]
         trie = Trie()
         for a in allowed:
