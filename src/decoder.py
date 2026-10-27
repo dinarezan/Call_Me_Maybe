@@ -95,7 +95,6 @@ class Decoder(BaseModel):
         if not options:
             raise Exception("No available options to choose from.")
         out: list[int] = []
-        options.append("unknown")
         allowed = [self.llm.encode(o).tolist()[0] for o in options]
         trie = Trie()
         for a in allowed:
@@ -112,7 +111,7 @@ class Decoder(BaseModel):
     def get_value(self, ids: list[int], type: str) -> str | float | int:
         if type == "boolean":
             return self.choose(ids, ["true", "false"]) == "true"
-        if type not in ("number", "string", "integer"):
+        if type not in ("number", "string", "integer", "float"):
             raise TypeError(f"Unsupported parameter type {type}")
         out: list[int] = []
         result: str = ""
@@ -128,6 +127,6 @@ class Decoder(BaseModel):
         if type == "string":
             return result
         try:
-            return float(result) if type == "number" else int(result)
+            return int(result) if type == "integer" else float(result)
         except ValueError as e:
             raise ValueError(f"Could not build a {type} from {result}") from e

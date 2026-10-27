@@ -12,22 +12,22 @@ class SolveError(Exception):
 
 
 def build_header(defs: list[FunctionDefinition]) -> str:
-    functions = "Available functions:\n"
+    functions = "Available functions:\n["
     for d in defs:
         params: dict[str, Any] = d.parameters
         p_str = ", ".join(f"{key}: <type: {type.get('type')}>"
                           for key, type in params.items())
-        d_str = (f"Name: {d.name}\n"
+        d_str = (f"\nFunction: {d.name}\n"
                  f"Description: {d.description}\n"
                  f"Parameters:({p_str})\n")
         functions += d_str
-    functions += ("Copy values exactly from the request. "
+    functions += ("]\n\nCopy values exactly from the request. "
                   "For regex parameters use simple patterns, "
                   "e.g. [0-9]+ for numbers, [aeiouAEIOU] for vowels. "
                   "Copy source string exactly from the request\n"
-                  "If the request doesn't correspond to any of the previously"
-                  " listed function names, name the function unknown."
-                  "Here are some examples:\n"
+                  "If the request doesn't have similarities with any of the "
+                  "previously listed function names, name the function "
+                  "fn_unknown. Here are some examples:\n\n"
                   "Request: What is the subtraction of -0.9 and 3.7?\n"
                   "Function: fn_add_numbers\n"
                   "a: -0.9\n"
@@ -42,7 +42,7 @@ def build_header(defs: list[FunctionDefinition]) -> str:
                   "Function: fn_reverse_string\n"
                   "s: Dina\n\n"
                   "Request: My aunt grows apples and is 67 years old.\n"
-                  "Function: unknown\n")
+                  "Function: fn_unknown\n")
     return functions
 
 
@@ -55,17 +55,17 @@ class LLM(BaseModel):
 
     def solve(self, header: str, request: FunctionCall,
               defs: list[FunctionDefinition]) -> FunctionCallResult:
+        prompt = header + f"Request: {request.prompt}\nFunction: "
+        ids = self.llm.encode(prompt).tolist()[0]
         try:
-            prompt = header + f"Request: {request.prompt}\nFunction: "
-            ids = self.llm.encode(prompt).tolist()[0]
-            name = self.decoder.choose(ids, [d.name for d in defs])
+            options = [d.name for d in defs] + ["fn_unknown"]
+            name = self.decoder.choose(ids, options)
+            if name == "fn_unknown":
+                raise SolveError("Request doesn't match any function name")
         except ValueError as e:
-            raise SolveError(f"could not choose a function {name}") from e
+            raise SolveError(f"could not choose a function :{e}") from e
         prompt += f"{name}\n"
-        fdef: FunctionDefinition = next((d for d in defs if d.name == name),
-                                        None)
-        if fdef is None:
-            raise SolveError(f"Request doesn't match any function name")
+        fdef = next(d for d in defs if d.name == name)
         params: dict[str, Any] = {}
         for pname, spec in fdef.parameters.items():
             prompt += f"{pname}:"
@@ -96,8 +96,11 @@ class LLM(BaseModel):
             try:
                 result = self.solve(header, r, defs)
                 results.append(result.model_dump())
+                print(f"Request resolved: {result.prompt}\n"
+                      f"Name: {result.name}\n"
+                      f"Parameters: {result.parameters}\n")
             except SolveError as e:
-                print(f"Skipping '{r.prompt}': {e}")
+                print(f"Skipping '{r.prompt}': {e}\n")
         try:
             with open(self.args.output, 'w') as f:
                 json.dump(results, f, indent=2)
